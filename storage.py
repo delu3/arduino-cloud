@@ -1,5 +1,6 @@
 """SQLite と Supabase REST の共通保存層。クラウド障害時の暗黙のローカル退避はしない。"""
 import json
+import logging
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
@@ -104,7 +105,11 @@ class SupabaseStore:
             if not isinstance(result, list):
                 raise StorageError()
             return result
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+        except HTTPError as exc:
+            logging.getLogger(__name__).error("Supabase Data API returned HTTP %s for %s", exc.code, method)
+            raise StorageError() from exc
+        except (URLError, TimeoutError, OSError, ValueError) as exc:
+            logging.getLogger(__name__).error("Supabase Data API %s failed: %s", method, type(exc).__name__)
             raise StorageError() from exc
 
     def save(self, row):
