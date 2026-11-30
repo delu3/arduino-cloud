@@ -1,5 +1,15 @@
 __pycache__/
 .venv/
 venv/
+.idea/
 .env
+.env.*
+!.env.example
+**/arduino_secrets.h
+*.db
+*.db-*
+*.sqlite*
 *.xlsx
+analysis/results/
+build/
+work/
