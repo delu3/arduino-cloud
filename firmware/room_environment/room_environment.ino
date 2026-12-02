@@ -12,6 +12,10 @@ DebouncedButton buttons[6];
 const uint8_t buttonPins[6] = {4, 5, 6, 7, 8, 9};
 uint8_t pixels[8][12] = {};
 String pendingJson;
+String sessionId;
+char serialLine[48] = {};
+uint8_t serialLength = 0;
+bool serialOverflow = false;
 uint32_t lastSensorAttempt = 0, lastSendAttempt = 0;
 bool attemptedSend = false, waitingForRelease = true;
 bool permanentFailure = false;
@@ -69,15 +73,60 @@ String eventId() {
   return String(id);
 }
 
+bool validSessionId(const char *id) {
+  if (strlen(id) != 36) return false;
+  for (uint8_t i = 0; i < 36; ++i) {
+    char c = id[i];
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (c != '-') return false;
+    } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void readSessionCommand() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c != '\r' && c != '\n') {
+      if (serialLength < sizeof(serialLine) - 1) serialLine[serialLength++] = c;
+      else serialOverflow = true;
+      continue;
+    }
+    if (!serialLength && !serialOverflow) continue;
+    serialLine[serialLength] = '\0';
+    if (!serialOverflow && !strcmp(serialLine, "CLEAR") && !pendingJson.length()) {
+      ratings.reset();
+      sessionId = "";
+      waitingForRelease = true;
+      Serial.println("Unsent ratings cleared.");
+      displayState();
+    } else if (!serialOverflow && !strncmp(serialLine, "SESSION ", 8) && validSessionId(serialLine + 8)) {
+      if (ratings.started || pendingJson.length()) {
+        Serial.println("Session unchanged: finish upload or CLEAR unsent ratings first.");
+      } else {
+        sessionId = serialLine + 8;
+        Serial.println("Session set for next measurement.");
+      }
+    } else {
+      Serial.println("Expected SESSION <uuid> or CLEAR; queued uploads cannot be cleared.");
+    }
+    serialLength = 0;
+    serialOverflow = false;
+  }
+}
+
 bool captureMeasurement() {
   float temperature = dht.readTemperature();
   float humidity = dht.readHumidity();
   int light = analogRead(A0);
-  if (isnan(temperature) || isnan(humidity)) {
+  if (!isfinite(temperature) || temperature < -40 || temperature > 80 ||
+      !isfinite(humidity) || humidity < 0 || humidity > 100 || light < 0 || light > 1023) {
     Serial.println("Sensor error: ratings retained; retry in 3 seconds.");
     return false;
   }
-  pendingJson.reserve(320);
+  pendingJson.reserve(380);
   pendingJson = "{\"schema_version\":2,\"event_id\":\"" + eventId();
   pendingJson += "\",\"device_id\":\"" DEVICE_ID "\",\"temperature\":" + String(temperature, 2);
   pendingJson += ",\"humidity\":" + String(humidity, 2);
@@ -85,7 +134,9 @@ bool captureMeasurement() {
   pendingJson += ",\"comfort\":" + String(ratings.scores[0]);
   pendingJson += ",\"sensory\":" + String(ratings.scores[0]); // 旧シリアル解析向けの別名
   pendingJson += ",\"thermal\":" + String(ratings.scores[1]);
-  pendingJson += ",\"brightness\":" + String(ratings.scores[2]) + "}";
+  pendingJson += ",\"brightness\":" + String(ratings.scores[2]);
+  if (sessionId.length()) pendingJson += ",\"session_id\":\"" + sessionId + "\"";
+  pendingJson += "}";
   // 既存のローカル収集処理で読めるよう、測定 JSON をシリアルにも出す。
   Serial.println(pendingJson);
   return true;
@@ -139,6 +190,7 @@ void setup() {
 }
 
 void loop() {
+  readSessionCommand();
   uint32_t now = millis();
   bool pressed[6], allReleased = true;
   uint8_t down = 0;
@@ -152,7 +204,7 @@ void loop() {
     if (allReleased) waitingForRelease = false;
     return;
   }
-  if (ratings.expire(now)) { Serial.println("Incomplete session expired."); displayState(); }
+  if (ratings.expire(now)) { sessionId = ""; Serial.println("Incomplete session expired."); displayState(); }
   if (!ratings.complete()) {
     if (down > 1) { waitingForRelease = true; Serial.println("Press one button at a time."); return; }
     if (pressed[5]) { ratings.nextMode(); displayState(); }
@@ -172,7 +224,7 @@ void loop() {
     lastSendAttempt = millis(); attemptedSend = true;
     if (code == 200) {
       Serial.println("Cloud transmission SUCCESS; starting next session.");
-      pendingJson = ""; ratings.reset(); attemptedSend = false;
+      pendingJson = ""; sessionId = ""; ratings.reset(); attemptedSend = false;
     } else {
       permanentFailure = code >= 400 && code < 500 && code != 408 && code != 429;
       Serial.println(permanentFailure ? "HTTP error: check server/configuration. D9 retries same record." : "Upload pending. Same JSON will be retried after 30 seconds.");

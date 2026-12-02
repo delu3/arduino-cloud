@@ -1,7 +1,7 @@
 "use strict";
 const form = document.querySelector("#filters");
 const status = document.querySelector("#status");
-let rows = [], offset = 0, active = new URLSearchParams(), loading = false;
+let rows = [], offset = 0, active = new URLSearchParams({scope:form.elements.scope.value}), loading = false;
 const pageSize = 100;
 const formatTime = value => new Date(value).toLocaleString("ja-JP");
 const show = value => value == null ? "—" : String(value);
@@ -52,7 +52,9 @@ function render() {
   body.replaceChildren();
   for (const row of rows) {
     const tr = document.createElement("tr");
-    for (const value of [formatTime(row.received_at),row.device_id,row.temperature,row.humidity,row.light,row.comfort,row.thermal,row.brightness]) {
+    const reasons = {missing_session:"ID なし", session_unavailable:"セッション照合不可"};
+    const decision = reasons[row.association_reason] ?? (active.get("scope") === "unassigned" ? "要確認" : null);
+    for (const value of [formatTime(row.received_at),row.device_id,sessionLabels.get(row.session_id) ?? row.session_id,decision,row.temperature,row.humidity,row.light,row.comfort,row.thermal,row.brightness]) {
       const td = document.createElement("td"); td.textContent = show(value); tr.append(td);
     }
     body.append(tr);
@@ -63,7 +65,7 @@ function render() {
 async function load(newOffset, params) {
   if (loading) return;
   loading = true;
-  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  form.querySelectorAll("button").forEach(b => b.disabled = true);
   status.textContent = "データを取得しています…";
   let hasMore = false;
   try {
@@ -80,7 +82,7 @@ async function load(newOffset, params) {
     status.textContent = error.message;
   } finally {
     loading = false;
-    document.querySelectorAll("button").forEach(b => b.disabled = false);
+    form.querySelectorAll("button").forEach(b => b.disabled = false);
     document.querySelector("#previous").disabled = offset === 0;
     document.querySelector("#next").disabled = !hasMore;
   }
@@ -94,6 +96,7 @@ form.addEventListener("submit", event => {
   if (params.has("start") && params.has("end") && params.get("start") > params.get("end")) {
     status.textContent = "開始日時は終了日時以前にしてください。"; return;
   }
+  if (params.get("scope") === "unassigned") params.delete("session_id");
   load(0, params);
 });
 document.querySelector("#previous").addEventListener("click", () => load(Math.max(0, offset-pageSize), active));
@@ -111,4 +114,3 @@ document.querySelector("#export").addEventListener("click", async () => {
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; }
 });
-load(0, active);

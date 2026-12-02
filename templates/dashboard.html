@@ -6,6 +6,7 @@
   <title>室内環境観測 | 卒業研究</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
   <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='experiments.js') }}" defer></script>
 </head>
 <body>
   <header><span>卒業研究 / UNO R4 WiFi</span><span>保存先：{{ backend }}</span></header>
@@ -13,10 +14,34 @@
     <h1>室内環境と、感じ方。</h1>
     <p class="intro">温度・湿度・明るさと、3つの官能評価を記録して比較します。</p>
     {% if demo %}<p class="demo">模擬データによる機能テストです。実測値・研究結果ではありません。</p>{% endif %}
+    <section aria-labelledby="experiment-title">
+      <h2 id="experiment-title">実験管理</h2>
+      <p class="note">被試者コードと実験条件を選び、環境適応の終了後に端末へセッション ID を設定します。端末の評価を始める前に設定を確認してください。</p>
+      <form id="new-experiment">
+        <label>実験名<input name="name" required maxlength="120"></label>
+        <label>実験全体の目標件数<input name="target" type="number" required min="1" max="10000"></label>
+        <button>実験を作成</button>
+      </form>
+      <form id="new-session">
+        <label>実験<select name="experiment_id" required></select></label>
+        <label>端末 ID<input name="device_id" required maxlength="64" pattern="[A-Za-z0-9_\-]+" placeholder="uno-r4-01"></label>
+        <label>被試者コード<input name="participant_code" required maxlength="32" pattern="[A-Za-z0-9_\-]+" placeholder="P01"></label>
+        <label>実験条件<input name="condition_name" required maxlength="120" list="existing-conditions"></label>
+        <datalist id="existing-conditions"></datalist>
+        <label>環境適応時間（秒）<input name="adaptation_seconds" type="number" required min="0" max="3600" value="300"></label>
+        <button>セッション開始</button>
+        <button id="refresh-experiments" type="button">進捗を更新</button>
+      </form>
+      <p id="experiment-status" role="status"></p>
+      <div class="table-wrap"><table><thead><tr><th>実験</th><th>進捗</th><th>端末</th><th>被試者</th><th>条件</th><th>開始日時</th><th>受付状況</th><th>記録数</th><th>操作</th></tr></thead><tbody id="sessions"></tbody></table></div>
+    </section>
+    <h2>観測データの検索</h2>
     <form id="filters">
+      <label>対象<select name="scope"><option value="assigned">実験に割当済み</option><option value="unassigned">要確認（未割当・取消・旧方式）</option><option value="all"{% if demo %} selected{% endif %}>すべて</option></select></label>
+      <label>セッション<select name="session_id"><option value="">すべて</option></select></label>
       <label>開始日時（端末の現地時刻）<input type="datetime-local" name="start"></label>
       <label>終了日時（端末の現地時刻）<input type="datetime-local" name="end"></label>
-      <label>端末 ID<input name="device_id" placeholder="すべての端末" maxlength="64" pattern="[A-Za-z0-9_-]+"></label>
+      <label>端末 ID<input name="device_id" placeholder="すべての端末" maxlength="64" pattern="[A-Za-z0-9_\-]+"></label>
       <button type="submit">検索</button>
       <button type="button" id="export">Excel を出力</button>
     </form>
@@ -30,7 +55,15 @@
     <p class="note">現在のページ（最大100件）を表示。横軸はサーバー受信時刻。欠測値を線でつなぎません。</p>
     <div id="chart" role="img" aria-label="選択項目の時系列グラフ"></div>
     <div class="section-heading"><h2>観測履歴</h2><div><button id="previous" type="button">前へ</button><button id="next" type="button">次へ</button></div></div>
-    <div class="table-wrap"><table><thead><tr><th>受信日時（現地時刻）</th><th>端末</th><th>温度 °C</th><th>湿度 %RH</th><th>ADC 生値</th><th>快適度</th><th>温冷感</th><th>明るさ感</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>受信日時（現地時刻）</th><th>端末</th><th>セッション</th><th>判定</th><th>温度 °C</th><th>湿度 %RH</th><th>ADC 生値</th><th>快適度</th><th>温冷感</th><th>明るさ感</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <section aria-labelledby="analysis-title">
+      <h2 id="analysis-title">環境データと官能評価の分析</h2>
+      <p class="note">現在の検索条件に対する Spearman の順位相関と、評価別の環境データの要約を表示します。相関は記述的な指標です。</p>
+      <button id="analysis" type="button">検索条件で分析</button>
+      <p id="analysis-status" role="status"></p>
+      <div class="table-wrap"><table><thead><tr><th>環境項目</th><th>評価項目</th><th>有効組数</th><th>ρ</th><th>算出状況</th></tr></thead><tbody id="correlations"></tbody></table></div>
+      <details><summary>評価別の平均・中央値</summary><div class="table-wrap"><table><thead><tr><th>環境項目</th><th>評価項目</th><th>評価</th><th>件数</th><th>平均</th><th>中央値</th></tr></thead><tbody id="groups"></tbody></table></div></details>
+    </section>
     <aside><h2>評価尺度</h2><p>快適度：1 非常に不快 → 3 普通 → 5 非常に快適<br>温冷感：1 寒い → 3 どちらでもない → 5 暑い<br>明るさ感：1 暗い → 3 どちらでもない → 5 明るい</p><p>GL5549 は未校正のアナログ値です。lux ではありません。旧データで取得していない評価は「—」で表示します。受信時刻は測定時刻とは異なり、再送時には遅れが生じます。</p></aside>
   </main>
   <footer>Arduino UNO R4 WiFiを用いた室内環境データ収集および可視化システム</footer>

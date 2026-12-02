@@ -11,10 +11,12 @@ from uuid import UUID, uuid4
 from flask import Flask, jsonify, request, send_file, render_template
 from openpyxl import Workbook
 
-from storage import SQLiteStore, SupabaseStore, StorageError, EventConflict
+from analysis.analyze import analyze
+from storage import SQLiteStore, SupabaseStore, StorageError, EventConflict, SessionConflict
 
 FIELDS = ("event_id", "received_at", "device_id", "schema_version", "temperature",
-          "humidity", "light", "comfort", "thermal", "brightness")
+          "humidity", "light", "comfort", "thermal", "brightness", "session_id", "claimed_session_id",
+          "association_reason", "participant_code", "condition_name")
 
 
 def number(value, name, low, high, integer=False):
@@ -51,9 +53,19 @@ def validate(data):
     device = data.get("device_id", "uno-r4")
     if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", device):
         raise ValueError("device_id")
+    if "session_id" in data:
+        if not modern:
+            raise ValueError("session_id requires three ratings")
+        row["claimed_session_id"] = str(UUID(str(data["session_id"])))
     row["device_id"] = device
     row["received_at"] = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     return row
+
+
+def excel_value(cell, value):
+    cell.value = value
+    if isinstance(value, str):
+        cell.data_type = "s"
 
 
 def timestamp(value):
@@ -113,7 +125,102 @@ def create_app(config=None, store=None):
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", device):
                 raise ValueError("device_id")
             result["device_id"] = device
+        scopes = ("all", "assigned", "unassigned")
+        scope = request.args.get("scope", scopes[0])
+        if scope not in scopes:
+            raise ValueError("scope")
+        result["scope"] = scope
+        if request.args.get("session_id"):
+            if scope == "unassigned":
+                raise ValueError("session_id")
+            result["session_id"] = str(UUID(request.args["session_id"]))
+        if "session_id" in result and "scope" not in request.args:
+            result["scope"] = "assigned"
         return result
+
+    @app.errorhandler(SessionConflict)
+    def session_conflict(_error):
+        return jsonify(message="この端末には実施中のセッションがあるか、実験が存在しません。"), 409
+
+    @app.errorhandler(StorageError)
+    def storage_unavailable(_error):
+        return jsonify(message="保存先に接続できません。時間をおいて再試行してください。"), 503
+
+    def object_body():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise ValueError()
+        return body
+
+    @app.get("/api/experiments")
+    @protected
+    def experiment_list():
+        return jsonify(**store.experiments(), server_time=datetime.now(timezone.utc).isoformat())
+
+    @app.post("/api/experiments")
+    @protected
+    def experiment_create():
+        try:
+            body = object_body()
+            name = body.get("name")
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120 or any(ord(c) < 32 for c in name):
+                raise ValueError()
+            target = number(body.get("target"), "target", 1, 10000, True)
+        except (ValueError, OverflowError):
+            return jsonify(message="実験名と目標件数（1～10,000）を確認してください。"), 400
+        row = dict(id=str(uuid4()), name=name.strip(), target=target)
+        store.create_experiment(row)
+        return jsonify(row), 201
+
+    @app.post("/api/sessions")
+    @protected
+    def session_start():
+        try:
+            body = object_body()
+            experiment_id = str(UUID(str(body.get("experiment_id"))))
+            device_id = body.get("device_id")
+            if not isinstance(device_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", device_id):
+                raise ValueError()
+            participant_code = body.get("participant_code")
+            condition = body.get("condition_name")
+            if not isinstance(participant_code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", participant_code):
+                raise ValueError()
+            if not isinstance(condition, str) or not 1 <= len(condition.strip()) <= 120 or any(ord(c) < 32 for c in condition):
+                raise ValueError()
+            adaptation = number(body.get("adaptation_seconds"), "adaptation_seconds", 0, 3600, True)
+        except (ValueError, OverflowError):
+            return jsonify(message="実験、端末、被試者コード、条件、適応時間を確認してください。"), 400
+        row = dict(id=str(uuid4()), experiment_id=experiment_id, device_id=device_id,
+                   participant_code=participant_code, condition_name=condition.strip(), adaptation_seconds=adaptation)
+        store.start_session(row)
+        return jsonify(row), 201
+
+    @app.post("/api/sessions/<uuid:session_id>/end")
+    @protected
+    def session_end(session_id):
+        try:
+            cancel = object_body().get("cancel", False)
+            if not isinstance(cancel, bool):
+                raise ValueError()
+        except ValueError:
+            return jsonify(message="終了方法を確認してください。"), 400
+        if not store.end_session(str(session_id), cancel):
+            return jsonify(message="実施中のセッションが見つかりません。"), 404
+        return jsonify(status="ok")
+
+    @app.get("/api/analysis")
+    @protected
+    def analysis():
+        try:
+            selected = filters()
+            if "scope" not in request.args:
+                selected["scope"] = "assigned"
+            rows = store.query(selected, 10001, 0)
+        except ValueError:
+            return jsonify(message="検索条件を確認してください。"), 400
+        if len(rows) > 10000:
+            return jsonify(message="1万件を超えています。検索条件を絞り込んでください。"), 413
+        return jsonify(analyze(rows))
 
     @app.after_request
     def headers(response):
@@ -185,8 +292,9 @@ def create_app(config=None, store=None):
         sheet = wb.active
         sheet.title = "環境データ"
         sheet.append(list(FIELDS))
-        for row in rows:
-            sheet.append([row.get(field) for field in FIELDS])
+        for index, row in enumerate(rows, start=2):
+            for column, field in enumerate(FIELDS, start=1):
+                excel_value(sheet.cell(row=index, column=column), row.get(field))
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
         for col in sheet.columns:
@@ -197,6 +305,8 @@ def create_app(config=None, store=None):
                      "comfort: 1 非常に不快、2 やや不快、3 普通、4 やや快適、5 非常に快適",
                      "thermal: 1 寒い、2 やや寒い、3 どちらでもない、4 やや暑い、5 暑い",
                      "brightness: 1 暗い、2 やや暗い、3 どちらでもない、4 やや明るい、5 明るい",
+                     "session_id: 実験セッション ID。空欄は未割当。送信されたセッション ID と端末、受付状態を照合します。",
+                     "未割当・取消済み・旧方式の推定割当は要確認。正式集計には割当済みを選択。",
                      "旧データの thermal / brightness は欠測。0 や 3 で補完しない。"]:
             notes.append([line])
         notes.column_dimensions["A"].width = 110

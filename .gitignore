@@ -13,3 +13,4 @@ venv/
 analysis/results/
 build/
 work/
+supabase/.temp/
