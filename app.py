@@ -126,7 +126,7 @@ def create_app(config=None, store=None):
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", device):
                 raise ValueError("device_id")
             result["device_id"] = device
-        scopes = ("all", "assigned", "unassigned")
+        scopes = ("all", "assigned", "unassigned", "formal")
         scope = request.args.get("scope", scopes[0])
         if scope not in scopes:
             raise ValueError("scope")
@@ -214,8 +214,8 @@ def create_app(config=None, store=None):
     def analysis():
         try:
             selected = filters()
-            if "scope" not in request.args:
-                selected["scope"] = "assigned"
+            if "scope" not in request.args and "session_id" not in selected:
+                selected["scope"] = "formal"
             rows = store.query(selected, 10001, 0)
         except ValueError:
             return jsonify(message="検索条件を確認してください。"), 400

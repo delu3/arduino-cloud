@@ -66,7 +66,7 @@
     </section>
     <h2>観測データの検索</h2>
     <form id="filters">
-      <label>対象<select name="scope"><option value="assigned">実験に割当済み</option><option value="unassigned">要確認（未割当・取消・旧方式）</option><option value="all"{% if demo %} selected{% endif %}>すべて</option></select></label>
+      <label>対象<select name="scope"><option value="formal">正式実験（完了枠）</option><option value="assigned">割当済み（予備実験を含む）</option><option value="unassigned">要確認（未割当・取消・旧方式）</option><option value="all"{% if demo %} selected{% endif %}>すべて</option></select></label>
       <label>セッション<select name="session_id"><option value="">すべて</option></select></label>
       <label>開始日時（端末の現地時刻）<input type="datetime-local" name="start"></label>
       <label>終了日時（端末の現地時刻）<input type="datetime-local" name="end"></label>

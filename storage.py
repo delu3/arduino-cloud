@@ -125,8 +125,10 @@ class SQLiteStore:
         verified = "m.claimed_session_id = m.session_id AND s.canceled = 0"
         if filters.get("scope") == "unassigned":
             where.append(f"NOT COALESCE(({verified}), 0)")
-        elif filters.get("scope") == "assigned":
+        elif filters.get("scope") in ("assigned", "formal"):
             where.append(verified)
+            if filters.get("scope") == "formal":
+                where.extend(("s.slot_id IS NOT NULL", "s.ended_at IS NOT NULL"))
         sql = """SELECT m.*, s.participant_code, s.condition_name FROM measurements m
             LEFT JOIN experiment_sessions s ON m.session_id=s.id"""
         if where:
@@ -259,12 +261,16 @@ class SupabaseStore:
         return True
 
     def query(self, filters, limit, offset):
-        params = [("select", "*"), ("order", "received_at.desc,event_id.desc")]
+        scope = filters.get("scope")
+        fields = "*,formal_session:experiment_sessions!inner()" if scope == "formal" else "*"
+        params = [("select", fields), ("order", "received_at.desc,event_id.desc")]
         for field, operator, key in [("received_at", "gte", "start"), ("received_at", "lte", "end"), ("device_id", "eq", "device_id"), ("session_id", "eq", "session_id")]:
             if key in filters:
                 params.append((field, operator + "." + filters[key]))
-        resource = {"unassigned": "measurement_review", "assigned": "verified_measurements"}.get(
-            filters.get("scope"), "measurements")
+        if scope == "formal":
+            params.extend((("formal_session.slot_id", "not.is.null"), ("formal_session.ended_at", "not.is.null")))
+        resource = {"unassigned": "measurement_review", "assigned": "verified_measurements",
+                    "formal": "verified_measurements"}.get(scope, "measurements")
         return self.pages(resource, params, limit, offset)
 
     def pages(self, resource, params, limit=None, offset=0):

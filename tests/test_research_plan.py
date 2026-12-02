@@ -1,10 +1,13 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 import unittest
 from uuid import uuid4
+from openpyxl import load_workbook
 
 from app import create_app
 from research_plan import DEFAULT, configuration, make_slots
@@ -82,7 +85,10 @@ def verify_research_plan(app):
     send(measurement(second, device + "-wrong"))
     send(dict(measurement(second, device), humidity=101), 400)
     assert not get("/api/readings?session_id=" + second)["rows"]
-    send(measurement(second, device))
+    formal_event = measurement(second, device)
+    send(formal_event)
+    formal_query = "?device_id=" + device + "&scope=formal"
+    assert get("/api/readings" + formal_query)["rows"] == []
     post("/api/sessions/" + second + "/end", {}, 200)
     post(path + "/start", options, 409)
     final = get(path)
@@ -90,6 +96,24 @@ def verify_research_plan(app):
     assert final["progress"]["participants"][p]["completed"] == 1
     assert final["progress"]["participants"][p]["next_slot"]["id"] == slots[1]["id"]
     assert not get("/api/readings?session_id=" + first)["rows"]
+    rehearsal = post("/api/experiments", {"name":"TEST ONLY rehearsal " + suffix, "target":1}, 201)["id"]
+    rehearsal_session = post("/api/sessions", dict(experiment_id=rehearsal, device_id=device,
+        participant_code=p, condition_name="preliminary", adaptation_seconds=0), 201)["id"]
+    sleep(1)  # The test runner and hosted database use different clocks.
+    send(measurement(rehearsal_session, device))
+    post("/api/sessions/" + rehearsal_session + "/end", {}, 200)
+    assert len(get("/api/readings?device_id=" + device + "&scope=assigned")["rows"]) == 2
+    formal_rows = get("/api/readings" + formal_query)["rows"]
+    assert [row["event_id"] for row in formal_rows] == [formal_event["event_id"]]
+    assert get("/api/analysis?device_id=" + device)["analyzed_rows"] == 1
+    report = client.get("/export.xlsx" + formal_query, headers=AUTH)
+    assert report.status_code == 200
+    book = load_workbook(BytesIO(report.data))
+    try:
+        columns, row = list(book.worksheets[0].values)
+        assert dict(zip(columns, row))["event_id"] == formal_event["event_id"]
+    finally:
+        book.close()
     return path, slots[1]["id"]
 
 
