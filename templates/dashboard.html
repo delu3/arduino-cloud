@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
   <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
   <script src="{{ url_for('static', filename='experiments.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='research_plan.js') }}" defer></script>
 </head>
 <body>
   <header><span>卒業研究 / UNO R4 WiFi</span><span>保存先：{{ backend }}</span></header>
@@ -34,6 +35,34 @@
       </form>
       <p id="experiment-status" role="status"></p>
       <div class="table-wrap"><table><thead><tr><th>実験</th><th>進捗</th><th>端末</th><th>被試者</th><th>条件</th><th>開始日時</th><th>受付状況</th><th>記録数</th><th>操作</th></tr></thead><tbody id="sessions"></tbody></table></div>
+    </section>
+    <section aria-labelledby="research-plan-title">
+      <h2 id="research-plan-title">正式実験の計画と進捗</h2>
+      <p class="note">正式実験にはセッション未登録の実験を使用します。先に上の「実験を作成」で登録してください。予備実験には通常のセッション開始を使用します。</p>
+      <form id="research-config">
+        <label>実験<select name="experiment" required></select></label>
+        <label>被試者コード（カンマ区切り）<input name="participants" required></label>
+        <label>温度（℃、カンマ区切り）<input name="temperatures" required></label>
+        <label>明るさ条件（カンマ区切り）<input name="brightness" required></label>
+        <label>反復数<input name="repeats" type="number" min="1" max="8" required></label>
+        <button>下書きを保存</button>
+        <button type="button" id="freeze-plan">順序を確定して開始</button>
+        <button type="button" id="refresh-plan">計画を更新</button>
+      </form>
+      <p id="plan-status" role="status"></p>
+      <p id="plan-overview"></p>
+      <form id="planned-session">
+        <label>被試者<select name="participant" required></select></label>
+        <label>端末 ID<input name="device" pattern="[A-Za-z0-9_\\-]+" maxlength="64" required placeholder="uno-r4-01"></label>
+        <label>環境適応時間（秒）<input name="adaptation" type="number" min="0" max="3600" value="300" required></label>
+        <button>推薦された枠を開始</button>
+      </form>
+      <p id="plan-next"></p>
+      <div class="table-wrap"><table><thead><tr><th>被試者</th><th>完了</th><th>未完了</th></tr></thead><tbody id="plan-participants"></tbody></table></div>
+      <h3>被試者の実施順と条件</h3>
+      <div class="table-wrap"><table><thead><tr><th>順番</th><th>温度（℃）</th><th>明るさ</th><th>反復</th><th>状態</th></tr></thead><tbody id="plan-matrix"></tbody></table></div>
+      <h3>温度・明るさ・反復の実施状況</h3>
+      <div class="table-wrap"><table id="plan-condition-grid"></table></div>
     </section>
     <h2>観測データの検索</h2>
     <form id="filters">

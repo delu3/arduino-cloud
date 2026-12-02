@@ -8,6 +8,7 @@ import sqlite3
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
+import research_local
 
 
 class StorageError(Exception):
@@ -74,6 +75,7 @@ class SQLiteStore:
                         db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
             db.execute("CREATE INDEX IF NOT EXISTS measurements_session ON measurements(session_id, received_at)")
             db.execute("CREATE INDEX IF NOT EXISTS measurements_time ON measurements(received_at, event_id)")
+            research_local.initialize(db)
 
     @contextmanager
     def connect(self):
@@ -98,9 +100,10 @@ class SQLiteStore:
                 row = dict(row, association_reason="missing_session")
                 if row.get("claimed_session_id"):
                     row["association_reason"] = "session_unavailable"
-                    session = db.execute("""SELECT id, started_at, adaptation_seconds FROM experiment_sessions
+                    session = db.execute("""SELECT id, started_at, adaptation_seconds FROM experiment_sessions s
                         WHERE id=? AND device_id=? AND ended_at IS NULL AND canceled=0
-                        AND participant_code IS NOT NULL AND condition_name IS NOT NULL""",
+                        AND participant_code IS NOT NULL AND condition_name IS NOT NULL
+                        AND (slot_id IS NULL OR NOT EXISTS (SELECT 1 FROM measurements m WHERE m.session_id=s.id))""",
                         (row["claimed_session_id"], row["device_id"])).fetchone()
                     if session:
                         ready_at = datetime.fromisoformat(session["started_at"]) + timedelta(seconds=session["adaptation_seconds"])
@@ -160,6 +163,8 @@ class SQLiteStore:
         try:
             with self.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
+                if db.execute("SELECT 1 FROM research_plans WHERE experiment_id=?", (row["experiment_id"],)).fetchone():
+                    raise SessionConflict()
                 db.execute("""INSERT INTO experiment_sessions
                     (id, experiment_id, device_id, started_at, participant_code, condition_name, adaptation_seconds)
                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -176,6 +181,33 @@ class SQLiteStore:
                 db.execute("BEGIN IMMEDIATE")
                 return bool(db.execute("UPDATE experiment_sessions SET ended_at=?, canceled=? WHERE id=? AND ended_at IS NULL",
                                        (utc_now(), cancel, session_id)).rowcount)
+        except sqlite3.Error as exc:
+            raise StorageError() from exc
+
+    def list_research_plans(self):
+        try:
+            with self.connect() as db:
+                return [research_local.plan(row) for row in db.execute("SELECT * FROM research_plans")]
+        except sqlite3.Error as exc:
+            raise StorageError() from exc
+
+    def get_research_plan(self, experiment):
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN")
+                row = research_local.plan(db.execute("SELECT * FROM research_plans WHERE experiment_id=?",
+                                                     (experiment,)).fetchone())
+                return dict(plan=row, slots=research_local.get_slots(db, experiment)) if row else None
+        except sqlite3.Error as exc:
+            raise StorageError() from exc
+
+    def change_research_plan(self, action, body):
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                return research_local.change(db, action, body, utc_now())
+        except (research_local.PlanConflict, sqlite3.IntegrityError) as exc:
+            raise SessionConflict() from exc
         except sqlite3.Error as exc:
             raise StorageError() from exc
 
@@ -207,7 +239,7 @@ class SupabaseStore:
                 raise StorageError()
             return result
         except HTTPError as exc:
-            if exc.code == 409 and resource == "experiment_sessions":
+            if exc.code == 409 and resource in ("experiment_sessions", "rpc/change_research_plan"):
                 raise SessionConflict() from exc
             logging.getLogger(__name__).error("Supabase Data API returned HTTP %s for %s", exc.code, method)
             raise StorageError() from exc
@@ -262,3 +294,21 @@ class SupabaseStore:
     def end_session(self, session_id, cancel=False):
         return bool(self.call("PATCH", {"id": "eq." + session_id, "ended_at": "is.null"},
                               {"ended_at": utc_now(), "canceled": cancel}, "experiment_sessions"))
+
+    def list_research_plans(self):
+        return self.pages("research_plans", [("select", "experiment_id,config:configuration,version,frozen_at"),
+                                              ("order", "experiment_id.asc")])
+
+    def get_research_plan(self, experiment):
+        selected = self.call("GET", {"select": "experiment_id,config:configuration,version,frozen_at",
+                                     "experiment_id": "eq." + experiment}, resource="research_plans")
+        if not selected:
+            return None
+        return dict(plan=selected[0], slots=self.pages("research_slot_progress", [
+            ("experiment_id", "eq." + experiment), ("order", "participant_code.asc,ordinal.asc")]))
+
+    def change_research_plan(self, action, body):
+        rows = self.call("POST", {}, {"p_action": action, "p_data": body}, "rpc/change_research_plan")
+        if len(rows) != 1:
+            raise StorageError()
+        return rows[0]

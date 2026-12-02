@@ -12,6 +12,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from app import create_app
 from storage import StorageError, SupabaseStore
 from test_experiments import INGEST, verify_workflow
+from test_research_plan import verify_research_plan
 
 STAGING_URL = "https://namjlrssqawapfdzygph.supabase.co"
 
@@ -25,7 +26,8 @@ class LostResponseStore(SupabaseStore):
 
 
 def verify_public_denial(publishable):
-    for resource in ("measurements", "experiment_progress", "verified_measurements", "measurement_review"):
+    for resource in ("measurements", "experiment_progress", "verified_measurements", "measurement_review",
+                     "research_plans", "research_slots", "research_slot_progress"):
         request = Request(f"{STAGING_URL}/rest/v1/{resource}?limit=1", headers={"apikey": publishable})
         try:
             with urlopen(request, timeout=15):
@@ -41,7 +43,9 @@ def main():
         raise SystemExit("検証用のサービスキーと公開可能キーが必要です。")
     store = SupabaseStore(STAGING_URL, key)
     config = dict(TESTING=True, STORAGE_BACKEND="supabase", DASHBOARD_PASSWORD="test", INGEST_API_KEY="test")
-    verify_workflow(create_app(config, store), uuid4().hex[:12])
+    app = create_app(config, store)
+    verify_workflow(app, uuid4().hex[:12])
+    verify_research_plan(app)
     verify_public_denial(publishable)
     client = create_app(config, LostResponseStore(STAGING_URL, key)).test_client()
     event = dict(schema_version=2, event_id=str(uuid4()), device_id="staging-lost-response",

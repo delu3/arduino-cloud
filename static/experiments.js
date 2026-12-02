@@ -110,6 +110,7 @@ async function refreshExperiments() {
   if (!experiments.length) table.append(cells(["実験が登録されていません。"]));
   refreshTimers();
   render();
+  document.dispatchEvent(new CustomEvent("research-experiments", {detail: experiments}));
 }
 
 async function manage(action) {

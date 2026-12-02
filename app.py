@@ -12,6 +12,7 @@ from flask import Flask, jsonify, request, send_file, render_template
 from openpyxl import Workbook
 
 from analysis.analyze import analyze
+from research_plan import research_routes
 from storage import SQLiteStore, SupabaseStore, StorageError, EventConflict, SessionConflict
 
 FIELDS = ("event_id", "received_at", "device_id", "schema_version", "temperature",
@@ -140,7 +141,7 @@ def create_app(config=None, store=None):
 
     @app.errorhandler(SessionConflict)
     def session_conflict(_error):
-        return jsonify(message="この端末には実施中のセッションがあるか、実験が存在しません。"), 409
+        return jsonify(message="実験・枠・端末の状態が変わりました。進捗を更新して確認してください。"), 409
 
     @app.errorhandler(StorageError)
     def storage_unavailable(_error):
@@ -316,6 +317,7 @@ def create_app(config=None, store=None):
         return send_file(output, as_attachment=True, download_name="environment_data.xlsx",
                          mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
+    app.register_blueprint(research_routes(store, protected))
     return app
 
 
