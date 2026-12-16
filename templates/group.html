@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>集団実験 | 室内環境研究</title><link rel="stylesheet" href="/static/group.css"><script defer src="/static/group.js"></script></head>
+<body data-rev="{{rev}}"><main>
+<header><b>室内環境研究　 /　集団実験</b>{% if demo %}<strong>検証環境・テストデータ</strong>{% endif %}<a href="/dashboard">個人評価に戻る</a></header>
+{% set tabs = {'manage':'集団実験管理','entry':'一括評価入力','progress':'実験進捗'} %}
+<nav>{% for key,name in tabs.items() %}<a class="{{'active' if tab==key}}" href="?view={{key}}&s={{s}}">{{name}}</a>{% endfor %}<a class="excel" href="/group/export.xlsx">↓　Excel 出力</a></nav>
+<h1>{{ tabs[tab] }}{% if tab!='progress' %}　<small>第 {{s}} 回　 /　{{plan[s-1][0]}} ℃</small>{% endif %}</h1>
+{% if tab!='progress' %}
+<div class="switch">{% for t,order in plan %}<a class="{{'selected' if s==loop.index}}" href="?view={{tab}}&s={{loop.index}}">第 {{loop.index}} 回　{{t}} ℃<span>{{order|join(' → ')}}</span></a>{% endfor %}</div>
+{% endif %}
+{% if tab=='manage' %}
+<p>週 2 回・全 6 回　｜　各回の温度は固定し、明るさを順に変更します。湿度は制御せず、実測値を記録します。</p>
+<section><h2>環境測定　<small>各ラウンドに 10 名分の紙の評価を対応付けます</small></h2>
+<table><thead><tr><th>ラウンド</th><th>明るさ</th><th>温度</th><th>湿度</th><th>ADC 生値</th><th>端末 / 受信日時（日本時間）</th><th>測定状態</th></tr></thead>
+<tbody>{% for light in plan[s-1][1] %}{% set k=s|string ~ '-' ~ loop.index %}{% set item=state.get(k,{}) %}
+<tr><th>第 {{loop.index}} ラウンド</th><td>{{light}}</td>
+{% if item.event_id %}<td>{{item.temperature}} ℃</td><td>{{item.humidity}} %RH</td><td>{{item.light}}</td><td>{{item.device_id}}<small>{{jst(item.received_at)}}</small></td><td><em>測定済み</em></td>
+{% else %}<td>—</td><td>—</td><td>—</td><td>{{item.device_id or '—'}}</td><td>
+{% if item %}<b>受信待ち</b>{% elif total.env==(s-1)*3+loop.index0 %}<button data-arm="{{k}}">測定受付を開始</button>{% else %}未測定{% endif %}</td>{% endif %}</tr>
+{% endfor %}</tbody></table>
+{% for k,item in state.items() if not item.event_id %}
+<p>受付中　第 {{k[0]}} 回・第 {{k[2]}} ラウンド　｜　{{item.device_id}}　<button data-cancel="{{k}}" data-id="{{item.round_id}}">受付取消</button></p>
+<p>シリアルモニタに次の行を送信すると、測定が始まります。</p><code>GROUP {{item.round_id}}</code>　<a href="">受信結果を更新</a>
+{% else %}<p><label>測定端末 ID　<input id="device" value="{{device}}" maxlength="64"></label>　光センサーの値は照度（lx）に換算していません。</p>{% endfor %}
+</section>
+{% elif tab=='entry' %}
+<p>紙の評価を 1 ～ 5 で転記してください。　C：快適性　 /　T：温冷感　 /　L：明るさ感　｜　欠測は空欄で保存できます。</p>
+<section class="entry"><table><thead><tr><th>被験者 ID</th>{% for light in plan[s-1][1] %}<th>第 {{loop.index}} ラウンド　・　{{light}}</th>{% endfor %}</tr></thead>
+<tbody>{% for pid in people %}<tr><th>{{pid}}</th>{% for light in plan[s-1][1] %}
+{% set k=s|string ~ '-' ~ loop.index %}{% set item=state.get(k,{}) %}
+{% if item.event_id %}{% set v=item.scores.get(pid,[]) %}
+<td data-slot="{{k}}" data-pid="{{pid}}" data-event="{{item.event_id}}">
+{% for x in 'CTL' %}<label>{{x}} <input type="text" inputmode="numeric" maxlength="1" pattern="[1-5]" value="{{v[loop.index0] if v!='欠席' and v[loop.index0] else ''}}" {{'disabled' if v=='欠席'}}></label>{% endfor %}
+<label><input type="checkbox" {{'checked' if v=='欠席'}}>欠席</label></td>{% else %}<td>環境測定待ち</td>{% endif %}
+{% endfor %}</tr>{% endfor %}</tbody></table></section>
+<footer>評価完了　{{counts[s-1].done}} / 30 件　　欠席　{{counts[s-1].absent}} 件<button id="save">変更を一括保存</button></footer>
+{% else %}
+<div class="metrics">{% for title,n,limit in [('環境測定',total.env,18),('個人評価',total.done,180)] %}
+<section><h2>{{title}}<b>{{'%.1f'|format(100*n/limit)}} %</b></h2><div class="number">{{n}} <small>/ {{limit}} {{'組' if limit==18 else '件'}}</small></div><progress value="{{n}}" max="{{limit}}"></progress></section>
+{% endfor %}</div>
+<section><h2>実験回別の進捗　<small>被験者 10 名 × 3 ラウンド × 6 回</small></h2>
+<table><thead><tr><th>週</th><th>実験回</th><th>設定温度</th><th>明るさの順序</th><th>環境測定</th><th>個人評価</th><th>欠席</th><th>未入力・欠測</th></tr></thead>
+<tbody>{% for t,o in plan %}{% set c=counts[loop.index0] %}<tr><td>第 {{loop.index0//2+1}} 週</td><th><a href="?view=entry&s={{loop.index}}">第 {{loop.index}} 回</a></th><td>{{t}} ℃</td><td>{{o|join(' → ')}}</td><td>{{c.env}} / 3</td><td>{{c.done}} / 30</td><td>{{c.absent}}</td><td>{{c.missing}}</td></tr>{% endfor %}</tbody></table></section>
+<p>3 項目がすべて揃った評価のみを完了として集計します。欠席 {{total.absent}} 件と未入力・欠測 {{total.missing}} 件は完了数に含みません。</p>
+{% endif %}<p id="message" role="alert"></p></main></body></html>

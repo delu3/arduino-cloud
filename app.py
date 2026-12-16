@@ -317,6 +317,8 @@ def create_app(config=None, store=None):
         return send_file(output, as_attachment=True, download_name="environment_data.xlsx",
                          mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
+    from group_mode import group_routes
+    app.register_blueprint(group_routes(store, protected, number))
     app.register_blueprint(research_routes(store, protected))
     return app
 

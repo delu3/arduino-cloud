@@ -1,0 +1,43 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f2f6f9;color:#142f47;font:16px/1.5 "Yu Gothic UI","Meiryo",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1260px;margin:auto;padding:20px 30px}
+header,nav,footer,.switch,.metrics{display:flex;align-items:center;gap:14px}
+header{justify-content:space-between;font-size:17px}
+strong{background:#ffedc6;color:#824307;padding:5px 18px;border-radius:6px}
+a{color:#006978;text-decoration:none;font-weight:bold}
+a:hover{text-decoration:underline}
+nav{border-bottom:1px solid #cad9e1;margin:12px 0 18px;gap:26px}
+nav a{padding:10px 6px;color:#496070}
+.active{color:#006978;border-bottom:4px solid}
+.excel,footer button,h2 b{margin-left:auto;color:#00665d}
+h1{margin:12px 0 16px;font-size:30px}
+small{font-size:16px;color:#52687b;font-weight:500}
+.switch a,section{background:white;border:1px solid #d5e1e8;border-radius:12px;flex:1}
+.switch a{padding:10px;text-align:center;color:#2e5067}
+.switch span,td small{display:block;font-size:14px;margin-top:3px}
+.switch .selected,button{background:#006871;color:white}
+p{color:#425d71;margin:18px 0}
+section{overflow:auto;padding:20px 24px}
+h2{margin:0 0 14px;font-size:20px;display:flex;align-items:center;gap:10px}
+table{width:100%;border-collapse:collapse;text-align:center;white-space:nowrap}
+td,th{padding:13px 8px;border-bottom:1px solid #e1eaf0}
+thead{background:#e6eff5;color:#22455b}
+em{color:#05644e;background:#dcf5ea;border-radius:20px;padding:4px 12px;font-style:normal}
+button,input{font:inherit;border-radius:6px;border:1px solid #b6cad4;padding:6px 10px}
+button,footer button{cursor:pointer;font-weight:bold;color:white;border:0;padding:9px 16px}
+button:hover{background:#15485f}
+code{font-size:18px;background:#e6eff5;padding:8px}
+.entry{padding:0}
+.entry td,.entry th{padding:6px}
+.entry td+td{border-left:1px solid #dfe7ed}
+.entry input[type=text]{width:36px;text-align:center;padding:2px;font-weight:bold;color:#084860}
+.entry label{margin:0 4px;color:#486278;font-size:15px}
+.entry input:disabled{background:#dde5ea}
+.entry td:has(:checked),.edited{background:#fff3da}
+footer{margin-top:12px;font-weight:bold}
+.metrics{margin-bottom:18px}
+.metrics h2{margin:0}
+.number{font-size:32px;font-weight:bold}
+progress{width:100%;height:15px;accent-color:#007b74}
+#message{color:#a83e16;font-weight:bold}
+@media(max-width:800px){main{padding:12px}.switch,nav,header{flex-wrap:wrap;gap:6px}.switch a{min-width:120px}}

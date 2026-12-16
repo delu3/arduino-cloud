@@ -13,6 +13,7 @@ const uint8_t buttonPins[6] = {4, 5, 6, 7, 8, 9};
 uint8_t pixels[8][12] = {};
 String pendingJson;
 String sessionId;
+bool groupMode = false;
 char serialLine[48] = {};
 uint8_t serialLength = 0;
 bool serialOverflow = false;
@@ -38,7 +39,7 @@ void glyph(const uint8_t *rows, uint8_t x) {
 
 void displayState() {
   memset(pixels, 0, sizeof(pixels));
-  uint8_t letter = permanentFailure ? 4 : (ratings.complete() ? 3 : ratings.mode);
+  uint8_t letter = permanentFailure ? 4 : ((groupMode || ratings.complete()) ? 3 : ratings.mode);
   glyph(letters[letter], 1);
   glyph(digits[ratings.scores[ratings.mode]], 8);
   for (uint8_t i=0; i<3; i++) {
@@ -47,7 +48,7 @@ void displayState() {
   }
   matrix.renderBitmap(pixels, 8, 12);
   Serial.print("Mode: ");
-  Serial.print(permanentFailure ? "E: permanent HTTP error" : ratings.complete() ? "P: waiting for upload" : ratings.mode == 0 ? "C: comfort" : ratings.mode == 1 ? "T: thermal" : "L: brightness");
+  Serial.print(permanentFailure ? "E: permanent HTTP error" : (groupMode || ratings.complete()) ? "P: waiting for upload" : ratings.mode == 0 ? "C: comfort" : ratings.mode == 1 ? "T: thermal" : "L: brightness");
   Serial.print(" scores=");
   for (uint8_t i=0; i<3; i++) { Serial.print(ratings.scores[i]); Serial.print(' '); }
   Serial.println();
@@ -96,21 +97,31 @@ void readSessionCommand() {
     }
     if (!serialLength && !serialOverflow) continue;
     serialLine[serialLength] = '\0';
-    if (!serialOverflow && !strcmp(serialLine, "CLEAR") && !pendingJson.length()) {
+    if (!serialOverflow && !strcmp(serialLine, "STATUS")) {
+      Serial.println(WiFi.status() == WL_CONNECTED ? "WiFi connected" : "WiFi offline");
+    } else if (!serialOverflow && !strcmp(serialLine, "CLEAR") && !pendingJson.length() && !groupMode) {
       ratings.reset();
       sessionId = "";
       waitingForRelease = true;
       Serial.println("Unsent ratings cleared.");
       displayState();
+    } else if (!serialOverflow && !strncmp(serialLine, "GROUP ", 6) && validSessionId(serialLine + 6)) {
+      if (groupMode || ratings.started || pendingJson.length() || sessionId.length()) {
+        Serial.println("Busy: group measurement refused.");
+      } else {
+        groupMode = true;
+        sessionId = serialLine + 6;
+        displayState();
+      }
     } else if (!serialOverflow && !strncmp(serialLine, "SESSION ", 8) && validSessionId(serialLine + 8)) {
-      if (ratings.started || pendingJson.length()) {
+      if (groupMode || ratings.started || pendingJson.length()) {
         Serial.println("Session unchanged: finish upload or CLEAR unsent ratings first.");
       } else {
         sessionId = serialLine + 8;
         Serial.println("Session set for next measurement.");
       }
     } else {
-      Serial.println("Expected SESSION <uuid> or CLEAR; queued uploads cannot be cleared.");
+      Serial.println("Expected GROUP <uuid>, SESSION <uuid> or CLEAR; queued uploads cannot be cleared.");
     }
     serialLength = 0;
     serialOverflow = false;
@@ -131,11 +142,15 @@ bool captureMeasurement() {
   pendingJson += "\",\"device_id\":\"" DEVICE_ID "\",\"temperature\":" + String(temperature, 2);
   pendingJson += ",\"humidity\":" + String(humidity, 2);
   pendingJson += ",\"light\":" + String(light);
-  pendingJson += ",\"comfort\":" + String(ratings.scores[0]);
-  pendingJson += ",\"sensory\":" + String(ratings.scores[0]); // 旧シリアル解析向けの別名
-  pendingJson += ",\"thermal\":" + String(ratings.scores[1]);
-  pendingJson += ",\"brightness\":" + String(ratings.scores[2]);
-  if (sessionId.length()) pendingJson += ",\"session_id\":\"" + sessionId + "\"";
+  if (groupMode) {
+    pendingJson += ",\"round_id\":\"" + sessionId + "\"";
+  } else {
+    pendingJson += ",\"comfort\":" + String(ratings.scores[0]);
+    pendingJson += ",\"sensory\":" + String(ratings.scores[0]); // 旧シリアル解析向けの別名
+    pendingJson += ",\"thermal\":" + String(ratings.scores[1]);
+    pendingJson += ",\"brightness\":" + String(ratings.scores[2]);
+    if (sessionId.length()) pendingJson += ",\"session_id\":\"" + sessionId + "\"";
+  }
   pendingJson += "}";
   // 既存のローカル収集処理で読めるよう、測定 JSON をシリアルにも出す。
   Serial.println(pendingJson);
@@ -146,7 +161,7 @@ int sendPending() {
   if (!connectWiFi()) return 0;
   client.stop();
   if (!client.connect(SERVER_HOST, 443)) { client.stop(); return 0; }
-  client.println("POST /data HTTP/1.1");
+  client.println(groupMode ? "POST /group/data HTTP/1.1" : "POST /data HTTP/1.1");
   client.println("Host: " SERVER_HOST);
   client.println("Content-Type: application/json");
   if (strlen(INGEST_API_KEY)) client.println("X-API-Key: " INGEST_API_KEY);
@@ -205,7 +220,7 @@ void loop() {
     return;
   }
   if (ratings.expire(now)) { sessionId = ""; Serial.println("Incomplete session expired."); displayState(); }
-  if (!ratings.complete()) {
+  if (!(groupMode || ratings.complete())) {
     if (down > 1) { waitingForRelease = true; Serial.println("Press one button at a time."); return; }
     if (pressed[5]) { ratings.nextMode(); displayState(); }
     for (uint8_t i=0; i<5; i++) if (pressed[i]) { ratings.score(i+1, now); displayState(); }
@@ -224,7 +239,7 @@ void loop() {
     lastSendAttempt = millis(); attemptedSend = true;
     if (code == 200) {
       Serial.println("Cloud transmission SUCCESS; starting next session.");
-      pendingJson = ""; sessionId = ""; ratings.reset(); attemptedSend = false;
+      groupMode = false; pendingJson = ""; sessionId = ""; ratings.reset(); attemptedSend = false;
     } else {
       permanentFailure = code >= 400 && code < 500 && code != 408 && code != 429;
       Serial.println(permanentFailure ? "HTTP error: check server/configuration. D9 retries same record." : "Upload pending. Same JSON will be retried after 30 seconds.");
